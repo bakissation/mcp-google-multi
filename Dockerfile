@@ -12,6 +12,8 @@
 FROM node:22-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
+# The cache mount only persists on builders that keep BuildKit state; it is
+# never part of a layer, so the image content is unchanged.
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY . .
 RUN npm run build
