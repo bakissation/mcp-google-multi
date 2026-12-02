@@ -13,3 +13,15 @@ Because the app is yours and unverified, Google shows an "unverified app" warnin
 ## Once it works: set Publishing status to "In production"
 
 While the consent screen's Publishing status is **Testing**, Google expires refresh tokens after **7 days** for the scopes this server uses — you would have to re-auth every account weekly. When your setup works, open [Audience](https://console.cloud.google.com/auth/audience) and set Publishing status to **In production**. The unverified-app warning stays (still **Advanced → Continue**), no verification review is required for personal use, and tokens stop expiring. This applies to every bundle, Analytics included — if a working account suddenly fails with `reauth_required` after a week, this is why.
+
+## Google's API usage tiers
+
+As read on 2 December 2026 from Google's [usage tiers](https://developers.google.com/workspace/guides/quota-usage-tiers) and [pricing](https://developers.google.com/workspace/guides/quota-pricing) pages. Google can change them, so check the pages for your own case.
+
+- Limits apply per Cloud project, and your project is on the **Standard** tier unless you opt in to another. Standard is free and needs no billing account, so the "free, no billing account" setup above still holds. Over its limits, requests are throttled until the quota window resets, and Google does not accept quota increase requests on Standard.
+- **Scaled** is opt-in for the whole project, needs an active Cloud billing account, and bills REST usage above daily no-charge allowances from 1 April 2027. Enrolling does not raise quotas by itself.
+- From 1 February 2027, Google says external AI agents or similar access tools that call Workspace REST APIs directly are limited to Standard quotas whatever tier the project selects, and expects them to use Google's Workspace MCP servers or the Workspace CLI. Google does not define "AI agent" or "similar access tools" on these pages. Read Google's terms and the [Workspace AI Tools Addendum](https://workspace.google.com/terms/ai-tools) to see how they apply to your use.
+- Google's internal-use exception covers a project used by members of one Workspace organization, with no OAuth client configured for an external audience, set up by a super administrator. Higher quotas still need a request. Projects with raised quotas go back to Standard limits on 1 April 2027 unless they opt in to Scaled or the exception.
+- On quota errors, look at the [quota dashboard](https://developers.google.com/workspace/guides/quota-dashboard) first, then cut bulk sweeps across many items or accounts, then read Google's tiers page above.
+
+See also the [comparison with Google's hosted Workspace MCP servers](../README.md#which-one-to-use-this-server-or-googles-hosted-workspace-mcp-servers) in the README.

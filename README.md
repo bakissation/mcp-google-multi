@@ -57,7 +57,7 @@ New to all this? It's written for someone who just installed Claude Code and has
 
 ## Which one to use: this server or Google's hosted Workspace MCP servers
 
-Google now runs its own remote MCP servers for Workspace. This is how they compare, from Google's pages as read on 17 November 2026. Their status can change, so check the sources before you decide.
+Google now runs its own remote MCP servers for Workspace. This is how they compare, from Google's pages as read on 2 December 2026. Their status can change, so check the sources before you decide.
 
 | | Google's hosted servers | mcp-google-multi |
 |---|---|---|
@@ -68,7 +68,7 @@ Google now runs its own remote MCP servers for Workspace. This is how they compa
 | Coverage | Gmail, Drive, Docs, Sheets, Slides, Calendar, Chat, People, Classroom | 970 tools across 29 services, plus an escape hatch for any REST method ([COVERAGE.md](./COVERAGE.md)) |
 | Accounts | User-delegated OAuth, or service accounts with domain-wide delegation | Several Google accounts at once, by alias |
 | Writes | Sensitive actions through domain-wide delegation get confirmation prompts | Denied by default, with write profiles, an outbound recipient allowlist and local file confinement |
-| Limits and pricing | Not stated on the pages read | No metering or telemetry. Google's own API quotas apply to your client |
+| Limits and pricing | Google's usage tiers apply per Cloud project. Standard is free, needs no billing account and throttles requests over its limits. Scaled is opt-in and needs a billing account. From 1 February 2027, Google expects external AI agents or similar access tools to use its Workspace MCP servers or Workspace CLI, and says ones that call REST APIs directly are limited to Standard quotas. See [Google's API usage tiers](./docs/google-cloud-setup.md#googles-api-usage-tiers) | No metering or telemetry. Your own Cloud project and OAuth client are used, so Google's tiers and quotas for that project apply, see [Google's API usage tiers](./docs/google-cloud-setup.md#googles-api-usage-tiers) |
 | Admin view | Developer access is managed in the Admin console under Security > API Controls | You run it, so you own the credentials and the logs |
 
 **Pick Google's servers** when you want a first-party, no-install connector for Gmail, Drive, Calendar, Docs, Sheets or Slides, you are comfortable with a preview product, and the narrower scopes suit the job. They are also the natural choice when your organisation wants Google to host the connection.
@@ -77,7 +77,7 @@ Google now runs its own remote MCP servers for Workspace. This is how they compa
 
 Nothing stops you running both: they are separate MCP servers.
 
-Sources: [Configure the Google Workspace MCP servers](https://developers.google.com/workspace/guides/configure-mcp-servers), [Universal Search MCP server](https://developers.google.com/workspace/guides/universal-search-mcp), [Workspace Updates, 1 May 2026](https://workspaceupdates.googleblog.com/2026/05/agent-tools-and-security-updates-for-workspace-developers.html).
+Sources: [Configure the Google Workspace MCP servers](https://developers.google.com/workspace/guides/configure-mcp-servers), [Universal Search MCP server](https://developers.google.com/workspace/guides/universal-search-mcp), [Workspace Updates, 1 May 2026](https://workspaceupdates.googleblog.com/2026/05/agent-tools-and-security-updates-for-workspace-developers.html), [Workspace API usage tiers](https://developers.google.com/workspace/guides/quota-usage-tiers), [Workspace API pricing](https://developers.google.com/workspace/guides/quota-pricing), [Workspace Updates, 24 November 2026](https://workspaceupdates.googleblog.com/2026/11/mcp-servers-cli-standardized-usage-tiers-now-available.html).
 
 ## Agent skill
 
