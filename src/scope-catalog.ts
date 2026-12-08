@@ -16,6 +16,10 @@ export interface BundleCatalogEntry {
   // for a Workspace account outside the OAuth app's own organisation
   // ("Some requested scopes cannot be shown"), failing the whole sign-in.
   orgOnly?: boolean;
+  // Google only shows these scopes' consent to a Workspace admin or an account holding an
+  // admin-granted role; for anyone else the consent page stays on "Allow" with no error.
+  // allBundles leaves them out; naming one explicitly stays allowed.
+  adminGrantedOnly?: boolean;
 }
 
 export const ADMIN_SCOPES = [
@@ -126,17 +130,20 @@ export const BUNDLE_CATALOG: Record<string, BundleCatalogEntry> = {
     description: 'Search the Workspace domain directory: colleagues and shared domain contacts.',
     risk: 'low',
     workspaceOnly: true,
+    adminGrantedOnly: true,
   },
   cloudsearch: {
     scopes: ['https://www.googleapis.com/auth/cloud_search'],
     description: 'Query Google Cloud Search across Workspace content.',
     risk: 'medium',
+    adminGrantedOnly: true,
   },
   vault: {
     scopes: ['https://www.googleapis.com/auth/ediscovery'],
     description: 'Google Vault eDiscovery: matters, holds and exports over the whole domain.',
     risk: 'high',
     workspaceOnly: true,
+    adminGrantedOnly: true,
   },
   keep: {
     scopes: ['https://www.googleapis.com/auth/keep'],
@@ -195,26 +202,31 @@ export const BUNDLE_CATALOG: Record<string, BundleCatalogEntry> = {
     scopes: ['https://www.googleapis.com/auth/apps.groups.settings'],
     description: 'Change Google Groups settings for the domain.',
     risk: 'medium',
+    adminGrantedOnly: true,
   },
   groupsmigration: {
     scopes: ['https://www.googleapis.com/auth/apps.groups.migration'],
     description: 'Migrate archived messages into Google Groups.',
     risk: 'high',
+    adminGrantedOnly: true,
   },
   licensing: {
     scopes: ['https://www.googleapis.com/auth/apps.licensing'],
     description: 'Assign and revoke Workspace license seats.',
     risk: 'high',
+    adminGrantedOnly: true,
   },
   reseller: {
     scopes: ['https://www.googleapis.com/auth/apps.order'],
     description: 'Manage reseller customer subscriptions and orders.',
     risk: 'high',
+    adminGrantedOnly: true,
   },
   appsmarket: {
     scopes: ['https://www.googleapis.com/auth/appsmarketplace.license'],
     description: 'Read Marketplace app license assignments.',
     risk: 'high',
+    adminGrantedOnly: true,
   },
   admin: {
     scopes: ADMIN_SCOPES,
@@ -277,6 +289,33 @@ export function orgOnlyRefusal(email: string, home: readonly string[] = homeDoma
 export function refusedBundlesFor(email: string, bundles: readonly string[], home: readonly string[] = homeDomains()): string[] {
   if (orgOnlyRefusal(email, home) === null) return [];
   return bundles.filter((b) => isKnownBundle(b) && BUNDLE_CATALOG[b].orgOnly === true);
+}
+
+/** The bundles in `bundles` whose consent only an admin-privileged Google account can complete. */
+export function adminGrantedBundles(bundles: readonly string[]): string[] {
+  return bundles.filter((b) => isKnownBundle(b) && BUNDLE_CATALOG[b].adminGrantedOnly === true);
+}
+
+/** One honest hint for a request that names admin-granted bundles; '' when it names none. */
+export function adminGrantedHint(bundles: readonly string[]): string {
+  const flagged = adminGrantedBundles(bundles);
+  if (flagged.length === 0) return '';
+  return `${flagged.join(', ')} need${flagged.length === 1 ? 's' : ''} a Workspace admin (or an admin-granted role). If the Google page stays on "Allow" with no redirect, link again without: ${flagged.join(', ')}.`;
+}
+
+/** The catalog bundles that carry `scope`, in catalog order. */
+export function bundlesForScope(scope: string): string[] {
+  return Object.keys(BUNDLE_CATALOG).filter((b) => BUNDLE_CATALOG[b].scopes.includes(scope));
+}
+
+/** Readable list of scopes Google did not grant, each with its bundle names, capped. */
+export function formatMissingScopes(missing: readonly string[], cap = 8): string {
+  const shown = missing.slice(0, cap).map((s) => {
+    const owners = bundlesForScope(s);
+    return owners.length > 0 ? `${s} (${owners.join(', ')})` : s;
+  });
+  const rest = missing.length - shown.length;
+  return `${shown.join(', ')}${rest > 0 ? `, and ${rest} more` : ''}`;
 }
 
 export function resolveBundleAliases(bundles: string[]): string[] {

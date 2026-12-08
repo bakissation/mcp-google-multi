@@ -517,6 +517,7 @@ describe('negative paths (one per spec MUST)', () => {
     const cb = await req(port, 'GET', `/callback?code=work-code&state=${encodeURIComponent(stateFrom(authz.headers.location as string))}`);
     expect(cb.status).toBe(400);
     expect(cb.text).toContain('E_SCOPE_NOT_GRANTED');
+    expect(cb.text).toContain('https://www.googleapis.com/auth/drive');
     expect(cb.text).toContain('was kept');
     expect(written.work).toBeUndefined();
     expect(logs).toContain('alias_reauth for "work" granted 1 fewer scope(s); stored token kept');

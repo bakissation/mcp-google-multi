@@ -98,6 +98,33 @@ describe('account_add refresh nudge', () => {
   });
 });
 
+describe('account_add with an admin-granted bundle', () => {
+  it('a consent failure keeps the admin hint next to the failure', async () => {
+    const { handlers } = captureHandlers();
+    setWizardHttpConsent({ mintConsentUrl: () => { throw new Error('mint backend down'); } });
+    const res = await handlers.account_add({ alias: 'adm', email: 'adm@x.example', bundles: 'vault' });
+    expect(res.isError).toBe(true);
+    expect(res.content[0].text).toContain('link again without: vault');
+  });
+
+  it('the url elicitation message carries the admin hint', async () => {
+    const messages: string[] = [];
+    const handlers: Record<string, Handler> = {};
+    const registry = { registerMeta: (name: string, _c: unknown, h: Handler) => { handlers[name] = h; } } as unknown as ToolRegistry;
+    const server = {
+      server: {
+        getClientCapabilities: () => ({ elicitation: { url: {} } }),
+        elicitInput: async (p: { message: string }) => { messages.push(p.message); return { action: 'accept' }; },
+      },
+      sendToolListChanged: vi.fn(),
+    } as unknown as McpServer;
+    registerAccountWizardTools(registry, server);
+    setWizardHttpConsent({ mintConsentUrl: () => 'https://mcp.example.com/authorize?x=1' });
+    await handlers.account_add({ alias: 'adm2', email: 'adm2@x.example', bundles: 'directory' });
+    expect(messages[0]).toContain('link again without: directory');
+  });
+});
+
 describe('account_write_config over HTTP', () => {
   it('write:true never touches the filesystem: snippet only, with the refusal named', async () => {
     process.env.MCP_TRANSPORT = 'http';
