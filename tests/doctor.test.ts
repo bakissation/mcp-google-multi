@@ -246,6 +246,15 @@ describe('runDiagnostics sections', () => {
     expect(s.slug).toBe('E_SCOPE_NOT_GRANTED');
   });
 
+  it('§5 Scopes names the requested-not-granted scopes with their bundle, capped', async () => {
+    const many = Array.from({ length: 10 }, (_, i) => `https://scope/n${i}`);
+    const scopes = { ...emptyScopes(), callable: ['a'], requestable: ['https://www.googleapis.com/auth/ediscovery', ...many] };
+    const r = await runDiagnostics(deps({ accountHealth: (a) => health(a, { scopes }) }));
+    const line = r.sections.find((x) => x.id === 5)!.lines[0];
+    expect(line).toContain('https://www.googleapis.com/auth/ediscovery (vault)');
+    expect(line).toContain('and 3 more');
+  });
+
   it('§5: a provider renders scopes_missing with the account', async () => {
     const seen: HintCase[] = [];
     setHintProvider({ render: (c) => { seen.push(c); return { hint: `kind:${c.kind}` }; } });

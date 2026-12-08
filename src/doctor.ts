@@ -18,6 +18,7 @@ import { parseOwnerEmails } from './http-transport.js';
 import { hints } from './hint-provider.js';
 import { accountScopeSets, formatToolScopeLine, summarizeToolScopes, type ToolScopeSummary } from './scope-observability.js';
 import { resolveScopesForAccount } from './auth.js';
+import { formatMissingScopes } from './scope-catalog.js';
 
 // One engine (runDiagnostics), two skins; `doctor` (CLI glyph) and `diagnose`
 // (agent tool, structured). Read-only: no mutation, only probes.
@@ -287,7 +288,7 @@ function sectionsTokensAndScopes(deps: DiagnosticsDeps, aliases: string[], tenan
     const r = h.scopes;
     if (r.requestable.length > 0) {
       if (scopeVerdict === 'ok') scopeVerdict = 'warn';
-      scopeLines.push(`${alias}: ${r.callable.length} callable, ${r.requestable.length} requested-not-granted`);
+      scopeLines.push(`${alias}: ${r.callable.length} callable, ${r.requestable.length} requested-not-granted: ${formatMissingScopes(r.requestable)}`);
       const rendered = hints()?.render({ kind: 'scopes_missing', account: alias });
       scopeHint = rendered?.hint ?? `Re-auth to grant missing scopes. ${reauthHint(alias)}`;
     } else {

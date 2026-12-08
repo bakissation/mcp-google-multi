@@ -5,7 +5,7 @@ import { getAccountSet, invalidateAccountSet, refreshAccountSetIfStale } from '.
 import { ALIAS_RE, mutateConfigFile } from '../config-file.js';
 import { writeToken } from '../token-store.js';
 import { resolveScopesForAccount } from '../auth.js';
-import { BUNDLE_CATALOG, closestBundle, isAdminBundle, isKnownBundle, orgOnlyRefusal, refusedBundlesFor, resolveBundleAliases } from '../scope-catalog.js';
+import { BUNDLE_CATALOG, adminGrantedBundles, adminGrantedHint, closestBundle, formatMissingScopes, isAdminBundle, isKnownBundle, orgOnlyRefusal, refusedBundlesFor, resolveBundleAliases } from '../scope-catalog.js';
 import { openUrl } from '../open-url.js';
 import { coerceBoolean } from './_coerce.js';
 import { safeMessage, stringifyEnvelope } from './_errors.js';
@@ -36,11 +36,18 @@ const CHECKBOX_BUNDLES = ['forms', 'chat'] as const;
 
 /** Every optional bundle (admin is granted via its own checkbox, admin_readonly only by name, neither by allBundles),
  * less those Google refuses for the account at `email` when one is given. */
-export function allOptionalBundles(email?: string): string[] {
+function namableBundles(email?: string): string[] {
   const all = Object.keys(BUNDLE_CATALOG).filter((n) => !isAdminBundle(n));
   if (email === undefined) return all;
   const refused = new Set(refusedBundlesFor(email, all));
   return all.filter((n) => !refused.has(n));
+}
+
+/** What allBundles grants: every namable bundle except the admin-granted ones, which only an
+ * admin-privileged account can consent to and which stay available by name. */
+export function allOptionalBundles(email?: string): string[] {
+  const adminGranted = new Set(adminGrantedBundles(Object.keys(BUNDLE_CATALOG)));
+  return namableBundles(email).filter((n) => !adminGranted.has(n));
 }
 
 /** elicitation/create form schema (flat primitives only, per the MCP spec). */
@@ -50,10 +57,10 @@ export function addFormSchema(): Record<string, unknown> {
     properties: {
       alias: { type: 'string', title: 'Account alias', description: 'Short id, e.g. "work" (letters, digits, _ or -).' },
       email: { type: 'string', title: 'Google email', description: 'The account\'s Google address (used as the login hint).' },
-      allBundles: { type: 'boolean', title: 'All optional scopes', description: 'Grant every optional bundle (biggest consent screen). Overrides the individual choices below.', default: false },
+      allBundles: { type: 'boolean', title: 'All optional scopes', description: 'Grant every optional bundle except those that need a Workspace admin (name those in the field below). Overrides the individual choices below.', default: false },
       forms: { type: 'boolean', title: 'Google Forms', description: 'Build forms and read their responses.', default: false },
       chat: { type: 'boolean', title: 'Google Chat', description: 'Read/send Chat messages and manage spaces (Workspace only).', default: false },
-      otherBundles: { type: 'string', title: 'Other scope bundles (comma-separated)', description: 'Advanced, optional: e.g. "slides,gmail_settings". See docs for the full list. Leave blank for base + the checkboxes above.' },
+      otherBundles: { type: 'string', title: 'Other scope bundles (comma-separated)', description: 'Advanced, optional: e.g. "slides,gmail_settings". Bundles that need a Workspace admin (directory, vault, cloudsearch, groupssettings, groupsmigration, licensing, reseller, appsmarket) are only added when named here. See docs for the full list. Leave blank for base + the checkboxes above.' },
       admin: { type: 'boolean', title: 'Grant Workspace admin scopes', description: 'Only for a Workspace super-admin account. Adds admin scopes.', default: false },
     },
     required: ['alias', 'email'],
@@ -61,7 +68,7 @@ export function addFormSchema(): Record<string, unknown> {
 }
 
 export type AddValidation =
-  | { ok: true; alias: string; email: string; bundles: string[]; admin: boolean }
+  | { ok: true; alias: string; email: string; bundles: string[]; admin: boolean; hint?: string }
   | { ok: false; slug: string; message: string; hint?: string; alias?: string };
 
 /** Validate the collected form against the alias rules, dup check, and the
@@ -90,7 +97,7 @@ export function validateAddForm(input: Partial<AddForm>, existingAliases: string
     }
     if (!isKnownBundle(b)) {
       const closest = closestBundle(b);
-      const known = allOptionalBundles(email).join(', ');
+      const known = namableBundles(email).join(', ');
       return {
         ok: false,
         slug: 'E_UNKNOWN_BUNDLE',
@@ -120,7 +127,8 @@ export function validateAddForm(input: Partial<AddForm>, existingAliases: string
       alias,
     };
   }
-  return { ok: true, alias, email, bundles, admin: input.admin === true };
+  const adminHint = adminGrantedHint(bundles);
+  return { ok: true, alias, email, bundles, admin: input.admin === true, ...(adminHint ? { hint: adminHint } : {}) };
 }
 
 /** URL-mode elicitation params. `elicitationId` is REQUIRED by the spec
@@ -217,11 +225,11 @@ function restartNote(pending: readonly string[]): string {
   return `\nThe ${what} tools when the server starts: restart the server to use them. Until then, google_api_call can reach the same API.`;
 }
 
-function pendingText(alias: string, url: string, pending: readonly string[]): string {
+function pendingText(alias: string, url: string, pending: readonly string[], hint = ''): string {
   return (
     `Account "${alias}" is ready to authorize. Open this link in a browser (it belongs to whoever owns the Google account):\n${url}\n` +
     `On completion the token is stored server-side and the account is usable immediately — no restart. ` +
-    `If the link expires, run account_reauth for a fresh one.${restartNote(pending)}\n${TESTING_MODE_WARNING}`
+    `If the link expires, run account_reauth for a fresh one.${restartNote(pending)}${hint ? `\n${hint}` : ''}\n${TESTING_MODE_WARNING}`
   );
 }
 
@@ -313,11 +321,11 @@ async function runConsent(server: McpServer, alias: string): Promise<{ ok: true;
   return { ok: true, missing: scopeGrantDiff(scopes, typeof tokens.scope === 'string' ? tokens.scope : undefined) };
 }
 
-function s4Text(alias: string, missing: string[], pending: readonly string[]): string {
+export function s4Text(alias: string, missing: string[], pending: readonly string[], hint = ''): string {
   const outcome = missing.length === 0
     ? `✔ "${alias}" authenticated; all requested scopes granted. It is now usable without a restart.`
-    : `⚠ "${alias}" authenticated, but ${missing.length} requested scope(s) were NOT granted (E_SCOPE_NOT_GRANTED). You may have unchecked some on the consent screen. Re-run account_reauth to grant them. The account is usable for the granted scopes.`;
-  return `${outcome}${restartNote(pending)}\n${TESTING_MODE_WARNING}`;
+    : `⚠ "${alias}" authenticated, but ${missing.length} requested scope(s) were NOT granted (E_SCOPE_NOT_GRANTED): ${formatMissingScopes(missing)}. You may have unchecked some on the consent screen. Re-run account_reauth to grant them. The account is usable for the granted scopes.`;
+  return `${outcome}${restartNote(pending)}${missing.length > 0 && hint ? `\n${hint}` : ''}\n${TESTING_MODE_WARNING}`;
 }
 
 const REQUIRES_INTERACTION = { 'anthropic/requiresUserInteraction': true };
@@ -346,7 +354,7 @@ export function registerAccountWizardTools(
         account: z.string().optional().describe('Alias for the new account (same as `alias`; every other tool spells it `account`)'),
         email: z.string().optional().describe("The account's Google address (used as the login hint)"),
         bundles: z.string().optional().describe('Optional scope bundles, comma-separated (e.g. "forms,chat"); blank = base scopes only'),
-        allBundles: coerceBoolean.optional().describe('Grant every optional bundle (biggest consent screen); overrides bundles'),
+        allBundles: coerceBoolean.optional().describe('Grant every optional bundle except those that need a Workspace admin (name those in bundles); overrides bundles'),
         admin: coerceBoolean.optional().describe('Grant Workspace admin scopes (super-admin accounts only)'),
       },
     },
@@ -405,10 +413,10 @@ export function registerAccountWizardTools(
         }
 
         const consent = await runConsent(server, validated.alias);
-        if (consent.ok === 'pending') return textResult(pendingText(validated.alias, consent.url, awaitingRestart()));
+        if (consent.ok === 'pending') return textResult(pendingText(validated.alias, consent.url, awaitingRestart(), validated.hint));
         if (!consent.ok) return errorResult(consent.slug, consent.message, consent.hint, validated.alias);
         return textResult(
-          `${s4Text(validated.alias, consent.missing, awaitingRestart())}\nTip: run account_write_config to register this server with another MCP client (Claude Desktop / Cursor / Claude Code).`,
+          `${s4Text(validated.alias, consent.missing, awaitingRestart(), validated.hint)}\nTip: run account_write_config to register this server with another MCP client (Claude Desktop / Cursor / Claude Code).`,
         );
       } catch (e: unknown) {
         // safeMessage, not error.message: an arbitrary throw here can carry a
