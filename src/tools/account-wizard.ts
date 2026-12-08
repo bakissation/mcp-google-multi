@@ -5,7 +5,7 @@ import { getAccountSet, invalidateAccountSet, refreshAccountSetIfStale } from '.
 import { ALIAS_RE, mutateConfigFile } from '../config-file.js';
 import { writeToken } from '../token-store.js';
 import { resolveScopesForAccount } from '../auth.js';
-import { BUNDLE_CATALOG, adminGrantedBundles, adminGrantedHint, closestBundle, formatMissingScopes, isAdminBundle, isKnownBundle, orgOnlyRefusal, refusedBundlesFor, resolveBundleAliases } from '../scope-catalog.js';
+import { BUNDLE_CATALOG, adminGrantedBundles, bundlesForScope, adminGrantedHint, closestBundle, formatMissingScopes, isAdminBundle, isKnownBundle, orgOnlyRefusal, refusedBundlesFor, resolveBundleAliases } from '../scope-catalog.js';
 import { openUrl } from '../open-url.js';
 import { coerceBoolean } from './_coerce.js';
 import { safeMessage, stringifyEnvelope } from './_errors.js';
@@ -57,7 +57,7 @@ export function addFormSchema(): Record<string, unknown> {
     properties: {
       alias: { type: 'string', title: 'Account alias', description: 'Short id, e.g. "work" (letters, digits, _ or -).' },
       email: { type: 'string', title: 'Google email', description: 'The account\'s Google address (used as the login hint).' },
-      allBundles: { type: 'boolean', title: 'All optional scopes', description: 'Grant every optional bundle except those that need a Workspace admin (name those in the field below). Overrides the individual choices below.', default: false },
+      allBundles: { type: 'boolean', title: 'All optional scopes', description: 'Grant every optional bundle except those that need a Workspace admin; name those in the field below and they are added on top. Overrides the individual checkboxes.', default: false },
       forms: { type: 'boolean', title: 'Google Forms', description: 'Build forms and read their responses.', default: false },
       chat: { type: 'boolean', title: 'Google Chat', description: 'Read/send Chat messages and manage spaces (Workspace only).', default: false },
       otherBundles: { type: 'string', title: 'Other scope bundles (comma-separated)', description: 'Advanced, optional: e.g. "slides,gmail_settings". Bundles that need a Workspace admin (directory, vault, cloudsearch, groupssettings, groupsmigration, licensing, reseller, appsmarket) are only added when named here. See docs for the full list. Leave blank for base + the checkboxes above.' },
@@ -86,7 +86,11 @@ export function validateAddForm(input: Partial<AddForm>, existingAliases: string
     return { ok: false, slug: 'E_VALIDATION', message: 'Email is required.', hint: "It is used as the Google login hint, so it must be the account's real Google address.", alias };
   }
   if (input.allBundles === true) {
-    return { ok: true, alias, email, bundles: allOptionalBundles(email), admin: input.admin === true };
+    // An admin-granted bundle named next to allBundles is still an explicit ask.
+    const named = adminGrantedBundles(resolveBundleAliases((input.otherBundles ?? '').split(',').map((x) => x.trim()).filter(Boolean)));
+    const bundles = [...new Set([...allOptionalBundles(email), ...named])];
+    const allHint = adminGrantedHint(named);
+    return { ok: true, alias, email, bundles, admin: input.admin === true, ...(allHint ? { hint: allHint } : {}) };
   }
   const picked = CHECKBOX_BUNDLES.filter((b) => input[b] === true);
   const rawOther = (input.otherBundles ?? '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -135,13 +139,13 @@ export function validateAddForm(input: Partial<AddForm>, existingAliases: string
  * schema; omitting it made every url-mode request fail client-side
  * validation, so the branch silently never worked. Pure, so the shape is
  * testable against the SDK's own schema without a live client. */
-export function urlElicitationParams(alias: string, url: string, elicitationId: string): {
+export function urlElicitationParams(alias: string, url: string, elicitationId: string, hint = ''): {
   mode: 'url'; elicitationId: string; message: string; url: string;
 } {
   return {
     mode: 'url',
     elicitationId,
-    message: `Authorize the "${alias}" Google account in your browser.`,
+    message: `Authorize the "${alias}" Google account in your browser.${hint ? ` ${hint}` : ''}`,
     url,
   };
 }
@@ -233,7 +237,7 @@ function pendingText(alias: string, url: string, pending: readonly string[], hin
   );
 }
 
-async function runConsent(server: McpServer, alias: string): Promise<{ ok: true; missing: string[] } | { ok: 'pending'; url: string } | ConsentFailure> {
+async function runConsent(server: McpServer, alias: string, hint = ''): Promise<{ ok: true; missing: string[] } | { ok: 'pending'; url: string } | ConsentFailure> {
   const { randomBytes } = await import('node:crypto');
   const cfg = getAccountSet().configs[alias];
   if (!cfg) {
@@ -258,7 +262,7 @@ async function runConsent(server: McpServer, alias: string): Promise<{ ok: true;
     const caps = server.server.getClientCapabilities?.() as { elicitation?: { url?: unknown } } | undefined;
     if (caps?.elicitation?.url !== undefined) {
       try {
-        await server.server.elicitInput(urlElicitationParams(alias, url, randomBytes(16).toString('hex')));
+        await server.server.elicitInput(urlElicitationParams(alias, url, randomBytes(16).toString('hex'), hint));
       } catch {
         // pending text has the recovery URL
       }
@@ -284,7 +288,7 @@ async function runConsent(server: McpServer, alias: string): Promise<{ ok: true;
       // elicitationId is REQUIRED by the spec; omitting it silently fails
       // client-side validation, falling through to the server-side browser open.
       const r = await server.server.elicitInput(
-        urlElicitationParams(alias, url, randomBytes(16).toString('hex')),
+        urlElicitationParams(alias, url, randomBytes(16).toString('hex'), hint),
       );
       if (r.action !== 'accept') {
         loop.close();
@@ -325,7 +329,7 @@ export function s4Text(alias: string, missing: string[], pending: readonly strin
   const outcome = missing.length === 0
     ? `✔ "${alias}" authenticated; all requested scopes granted. It is now usable without a restart.`
     : `⚠ "${alias}" authenticated, but ${missing.length} requested scope(s) were NOT granted (E_SCOPE_NOT_GRANTED): ${formatMissingScopes(missing)}. You may have unchecked some on the consent screen. Re-run account_reauth to grant them. The account is usable for the granted scopes.`;
-  return `${outcome}${restartNote(pending)}${missing.length > 0 && hint ? `\n${hint}` : ''}\n${TESTING_MODE_WARNING}`;
+  return `${outcome}${restartNote(pending)}${hint && missing.some((m) => adminGrantedBundles(bundlesForScope(m)).length > 0) ? `\n${hint}` : ''}\n${TESTING_MODE_WARNING}`;
 }
 
 const REQUIRES_INTERACTION = { 'anthropic/requiresUserInteraction': true };
@@ -354,7 +358,7 @@ export function registerAccountWizardTools(
         account: z.string().optional().describe('Alias for the new account (same as `alias`; every other tool spells it `account`)'),
         email: z.string().optional().describe("The account's Google address (used as the login hint)"),
         bundles: z.string().optional().describe('Optional scope bundles, comma-separated (e.g. "forms,chat"); blank = base scopes only'),
-        allBundles: coerceBoolean.optional().describe('Grant every optional bundle except those that need a Workspace admin (name those in bundles); overrides bundles'),
+        allBundles: coerceBoolean.optional().describe('Grant every optional bundle except those that need a Workspace admin; admin-granted bundles named in bundles are added on top, other bundle picks are ignored'),
         admin: coerceBoolean.optional().describe('Grant Workspace admin scopes (super-admin accounts only)'),
       },
     },
@@ -412,9 +416,9 @@ export function registerAccountWizardTools(
           // harmless if unsupported
         }
 
-        const consent = await runConsent(server, validated.alias);
+        const consent = await runConsent(server, validated.alias, validated.hint);
         if (consent.ok === 'pending') return textResult(pendingText(validated.alias, consent.url, awaitingRestart(), validated.hint));
-        if (!consent.ok) return errorResult(consent.slug, consent.message, consent.hint, validated.alias);
+        if (!consent.ok) return errorResult(consent.slug, consent.message, [consent.hint, validated.hint].filter(Boolean).join(' ') || undefined, validated.alias);
         return textResult(
           `${s4Text(validated.alias, consent.missing, awaitingRestart(), validated.hint)}\nTip: run account_write_config to register this server with another MCP client (Claude Desktop / Cursor / Claude Code).`,
         );

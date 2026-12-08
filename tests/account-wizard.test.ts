@@ -257,6 +257,22 @@ describe('admin-granted bundles', () => {
     expect(plain.ok && plain.hint).toBeUndefined();
   });
 
+  it('allBundles plus a named admin-granted bundle keeps that bundle and carries the hint', () => {
+    const r = validateAddForm({ alias: 'a', email: 'user@workspace.example', allBundles: true, otherBundles: 'vault' }, existing);
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.bundles).toContain('vault');
+      expect(r.bundles).not.toContain('directory');
+      expect(r.bundles).toContain('slides');
+      expect(r.hint).toContain('link again without: vault');
+    }
+  });
+
+  it('the url elicitation message carries a given hint', () => {
+    expect(urlElicitationParams('w', 'https://x', 'id', 'HINT').message).toContain('HINT');
+    expect(urlElicitationParams('w', 'https://x', 'id').message).not.toContain('HINT');
+  });
+
   it('an unknown-bundle hint still lists the admin-granted bundles as nameable', () => {
     const r = validateAddForm({ alias: 'a', email: 'user@workspace.example', otherBundles: 'nope' }, existing);
     expect(!r.ok && r.hint).toContain('vault');
@@ -282,8 +298,9 @@ describe('s4Text not-granted message', () => {
     expect(t).toContain('and 12 more');
   });
 
-  it('appends the admin hint only when something is missing', () => {
-    expect(s4Text('w', ['x'], [], 'HINT-TEXT')).toContain('HINT-TEXT');
+  it('appends the admin hint only when a missing scope belongs to an admin-granted bundle', () => {
+    expect(s4Text('w', ['https://www.googleapis.com/auth/ediscovery'], [], 'HINT-TEXT')).toContain('HINT-TEXT');
+    expect(s4Text('w', ['https://www.googleapis.com/auth/forms.body'], [], 'HINT-TEXT')).not.toContain('HINT-TEXT');
     expect(s4Text('w', [], [], 'HINT-TEXT')).not.toContain('HINT-TEXT');
   });
 });
