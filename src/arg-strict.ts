@@ -156,8 +156,9 @@ const TOOL_ALIASES: Record<string, Record<string, string[]>> = {
   drive_upload: { name: ['filename'], title: ['filename'], format: ['convertTo'], parent: ['parentFolderId'] },
   drive_create_folder: { title: ['name'], parent: ['parentFolderId'] },
   drive_export: { format: ['mimeType'] },
-  gmail_read_batch: { messageids: ['ids'], messages: ['ids'], id: ['ids'] },
-  gmail_read: { id: ['messageId'] },
+  gmail_read_batch: { messageids: ['ids'], messages: ['ids'], id: ['ids'], format: ['full', 'headers'] },
+  gmail_read: { id: ['messageId'], format: ['full', 'headers'] },
+  gmail_read_thread: { format: ['full', 'mode'] },
   gmail_search: { after: ['since'], before: ['until'], startdate: ['since'], enddate: ['until'], from: ['query'], subject: ['query'], label: ['query'] },
   google_api_call: {
     params: ['queryParams'],
@@ -251,6 +252,26 @@ export interface SiblingSpelling {
   tools: string[];
 }
 
+const orList = (list: readonly string[]): string => list.map((s) => `"${s}"`).join(' or ');
+
+/** One suggested key reads as before; several are paired with the key that
+ * prompted them, and keys with the same suggestions share one pair. */
+function didYouMean(unknown: readonly ScreenedKey[]): string {
+  const suggested = unknown.filter((u) => u.suggestions.length > 0);
+  if (suggested.length === 1) return orList(suggested[0].suggestions);
+  const groups = new Map<string, { sent: string[]; suggestions: string[] }>();
+  for (const u of suggested) {
+    const id = u.suggestions.join('\0');
+    const g = groups.get(id) ?? { sent: [], suggestions: u.suggestions };
+    g.sent.push(u.sent);
+    groups.set(id, g);
+  }
+  return [...groups.values()]
+    .slice(0, MAX_SUGGESTED_KEYS)
+    .map((g) => `${echoNames(g.sent, true).replace(/, /g, ' and ')} -> ${orList(g.suggestions)}`)
+    .join(', ');
+}
+
 /** The agent-facing envelope. Values are never included, only key names. */
 export function unknownArgEnvelope(
   tool: string,
@@ -267,11 +288,7 @@ export function unknownArgEnvelope(
   if (hostFile) {
     hint = hostFilesHint(tool, hostFile.sent);
   } else if (suggested.length > 0) {
-    const did = unknown
-      .filter((u) => u.suggestions.length > 0)
-      .map((u) => u.suggestions.map((s) => `"${s}"`).join(' or '))
-      .join(', ');
-    hint = `Did you mean ${did}? ${accepts}`;
+    hint = `Did you mean ${didYouMean(unknown)}? ${accepts}`;
   } else if (siblings.length > 0) {
     const spelled = siblings
       .map((s) => `"${s.key}" (${s.tools.slice(0, 3).join(', ')})`)
