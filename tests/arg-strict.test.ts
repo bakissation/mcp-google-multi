@@ -305,6 +305,32 @@ describe('the "Did you mean" line pairs each sent key with its suggestion', () =
     expect(e.hint.split('Did you mean')[1].split('This tool accepts')[0].match(/"emailAddress"/g)).toHaveLength(1);
   });
 
+  it('names each accepted key once on the real drive_share schema', () => {
+    const declared = ['account', 'fileId', 'type', 'role', 'emailAddress', 'domain', 'sendNotification', 'emailMessage', 'transferOwnership', 'expirationTime'];
+    const s = screenArguments('drive_share', { fileId: 'f', email: 'x', message: 'y' }, declared);
+    expect(s.unknown.map((u) => u.sent)).toEqual(['email', 'message']);
+    const e = unknownArgEnvelope('drive_share', s.unknown, declared, 'w');
+    expect(e.hint).toMatch(/^Did you mean "email" -> "emailAddress", "message" -> "emailMessage"\? /);
+    const line = e.hint.split('This tool accepts')[0];
+    expect(line.match(/"emailMessage"/g)).toHaveLength(1);
+    expect(line.match(/"emailAddress"/g)).toHaveLength(1);
+  });
+
+  it('folds a key whose candidates are all claimed into the claimant\'s pair', () => {
+    const e = unknownArgEnvelope(
+      'drive_share',
+      [
+        { sent: 'a', suggestions: ['emailMessage'] },
+        { sent: 'b', suggestions: ['emailAddress', 'emailMessage'] },
+        { sent: 'c', suggestions: ['emailMessage', 'emailAddress'] },
+      ],
+      MAP,
+      'w',
+    );
+    const line = e.hint.split('This tool accepts')[0];
+    expect(line).toBe('Did you mean "a" and "c" -> "emailMessage", "b" -> "emailAddress"? ');
+  });
+
   it('keeps the single-key wording unchanged, also next to a key with no suggestion', () => {
     const e = unknownArgEnvelope(
       'drive_create_folder',

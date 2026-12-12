@@ -254,21 +254,37 @@ export interface SiblingSpelling {
 
 const orList = (list: readonly string[]): string => list.map((s) => `"${s}"`).join(' or ');
 
-/** One suggested key reads as before; several are paired with the key that
- * prompted them, and keys with the same suggestions share one pair. */
+/** One suggested key reads as before. Several are paired with the key that
+ * prompted them and every accepted key is named once: the key with the fewest
+ * candidates claims first, and a key whose candidates are all claimed joins
+ * the group that holds its first candidate. */
 function didYouMean(unknown: readonly ScreenedKey[]): string {
   const suggested = unknown.filter((u) => u.suggestions.length > 0);
   if (suggested.length === 1) return orList(suggested[0].suggestions);
-  const groups = new Map<string, { sent: string[]; suggestions: string[] }>();
-  for (const u of suggested) {
-    const id = u.suggestions.join('\0');
-    const g = groups.get(id) ?? { sent: [], suggestions: u.suggestions };
-    g.sent.push(u.sent);
-    groups.set(id, g);
+  type Group = { sent: string[]; suggestions: string[]; order: number };
+  const groups: Group[] = [];
+  const owner = new Map<string, Group>();
+  const byClaimOrder = suggested
+    .map((u, order) => ({ u, order }))
+    .sort((x, y) => x.u.suggestions.length - y.u.suggestions.length || x.order - y.order);
+  for (const { u, order } of byClaimOrder) {
+    const free = u.suggestions.filter((k) => !owner.has(k));
+    if (free.length === 0) {
+      owner.get(u.suggestions[0])!.sent.push(u.sent);
+      continue;
+    }
+    const g: Group = { sent: [u.sent], suggestions: free, order };
+    for (const k of free) owner.set(k, g);
+    groups.push(g);
   }
-  return [...groups.values()]
+  return groups
+    .sort((x, y) => x.order - y.order)
     .slice(0, MAX_SUGGESTED_KEYS)
-    .map((g) => `${echoNames(g.sent, true).replace(/, /g, ' and ')} -> ${orList(g.suggestions)}`)
+    .map((g) => {
+      const shown = g.sent.slice(0, MAX_SUGGESTED_KEYS).map((n) => `"${echoName(n)}"`);
+      const rest = g.sent.length - shown.length;
+      return `${shown.join(' and ')}${rest > 0 ? ` and ${rest} more` : ''} -> ${orList(g.suggestions)}`;
+    })
     .join(', ');
 }
 
