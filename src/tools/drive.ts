@@ -80,6 +80,9 @@ const binaryReadHint = (localFiles: boolean): string =>
   localFiles
     ? 'Binary content cannot be inlined. Use drive_download to save the file to disk, or drive_export for Google Workspace files.'
     : 'Binary content cannot be inlined here. Open webViewLink to view the file, or ask for a copy in a text-based format.';
+// Appended only for a PDF that has no text layer: the one binary case with a route to readable text.
+export const scannedPdfHint = (localFiles: boolean): string =>
+  `${binaryReadHint(localFiles)} If this is a scan, drive_copy with convertTo "document" and ocrLanguage set to the document's language (for example "en" or "fr") makes an OCR copy that drive_read can read. OCR quality depends on the scan, and the copy is a new file in the user's Drive, so tell the user before creating it.`;
 const saveOrOpenHint = (localFiles: boolean): string =>
   localFiles ? 'Use drive_download to save it to disk, or open webViewLink.' : 'Open webViewLink to view it.';
 
@@ -377,7 +380,7 @@ export function registerDriveTools(server: ToolRegistry, deps: CuratedToolDeps =
             return fail(
               'binary',
               `"${name}" has no text to inline${docKind === 'pdf' ? ' (a scanned PDF has no text layer)' : ''}.`,
-              binaryReadHint(localFiles),
+              docKind === 'pdf' ? scannedPdfHint(localFiles) : binaryReadHint(localFiles),
             );
           }
           return respond(text);
