@@ -17,6 +17,7 @@ import { assertKeysLive, type KeyMaterial } from './key-material.js';
 import { fetchCimdDocument } from './ssrf-guard.js';
 import { CimdClientCache } from './cimd-cache.js';
 import { logSafe } from './trim.js';
+import { formatMissingScopes } from './scope-catalog.js';
 
 const CLAUDE_AI_FIXED_CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
 
@@ -660,7 +661,7 @@ export function buildAuthServer(config: AuthServerConfig, deps: AuthServerDeps =
       }
       const granted = typeof exchanged.tokens.scope === 'string' ? exchanged.tokens.scope : undefined;
       const missing = deps.missingScopes?.(st.alias, granted) ?? [];
-      const listed = missing.map((m) => `<code>${escapeHtml(m)}</code>`).join(', ');
+      const listed = `<code>${escapeHtml(formatMissingScopes(missing))}</code>`;
       // A narrower grant replaces nothing that works: the link is reusable for
       // an hour and the scope isn't signed, so it may not be the holder's choice.
       if (missing.length > 0 && deps.hasToken?.(st.alias)) {

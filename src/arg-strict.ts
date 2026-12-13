@@ -156,8 +156,9 @@ const TOOL_ALIASES: Record<string, Record<string, string[]>> = {
   drive_upload: { name: ['filename'], title: ['filename'], format: ['convertTo'], parent: ['parentFolderId'] },
   drive_create_folder: { title: ['name'], parent: ['parentFolderId'] },
   drive_export: { format: ['mimeType'] },
-  gmail_read_batch: { messageids: ['ids'], messages: ['ids'], id: ['ids'] },
-  gmail_read: { id: ['messageId'] },
+  gmail_read_batch: { messageids: ['ids'], messages: ['ids'], id: ['ids'], format: ['full', 'headers'] },
+  gmail_read: { id: ['messageId'], format: ['full', 'headers'] },
+  gmail_read_thread: { format: ['full', 'mode'] },
   gmail_search: { after: ['since'], before: ['until'], startdate: ['since'], enddate: ['until'], from: ['query'], subject: ['query'], label: ['query'] },
   google_api_call: {
     params: ['queryParams'],
@@ -251,6 +252,42 @@ export interface SiblingSpelling {
   tools: string[];
 }
 
+const orList = (list: readonly string[]): string => list.map((s) => `"${s}"`).join(' or ');
+
+/** One suggested key reads as before. Several are paired with the key that
+ * prompted them and every accepted key is named once: the key with the fewest
+ * candidates claims first, and a key whose candidates are all claimed joins
+ * the group that holds its first candidate. */
+function didYouMean(unknown: readonly ScreenedKey[]): string {
+  const suggested = unknown.filter((u) => u.suggestions.length > 0);
+  if (suggested.length === 1) return orList(suggested[0].suggestions);
+  type Group = { sent: string[]; suggestions: string[]; order: number };
+  const groups: Group[] = [];
+  const owner = new Map<string, Group>();
+  const byClaimOrder = suggested
+    .map((u, order) => ({ u, order }))
+    .sort((x, y) => x.u.suggestions.length - y.u.suggestions.length || x.order - y.order);
+  for (const { u, order } of byClaimOrder) {
+    const free = u.suggestions.filter((k) => !owner.has(k));
+    if (free.length === 0) {
+      owner.get(u.suggestions[0])!.sent.push(u.sent);
+      continue;
+    }
+    const g: Group = { sent: [u.sent], suggestions: free, order };
+    for (const k of free) owner.set(k, g);
+    groups.push(g);
+  }
+  return groups
+    .sort((x, y) => x.order - y.order)
+    .slice(0, MAX_SUGGESTED_KEYS)
+    .map((g) => {
+      const shown = g.sent.slice(0, MAX_SUGGESTED_KEYS).map((n) => `"${echoName(n)}"`);
+      const rest = g.sent.length - shown.length;
+      return `${shown.join(' and ')}${rest > 0 ? ` and ${rest} more` : ''} -> ${orList(g.suggestions)}`;
+    })
+    .join(', ');
+}
+
 /** The agent-facing envelope. Values are never included, only key names. */
 export function unknownArgEnvelope(
   tool: string,
@@ -267,11 +304,7 @@ export function unknownArgEnvelope(
   if (hostFile) {
     hint = hostFilesHint(tool, hostFile.sent);
   } else if (suggested.length > 0) {
-    const did = unknown
-      .filter((u) => u.suggestions.length > 0)
-      .map((u) => u.suggestions.map((s) => `"${s}"`).join(' or '))
-      .join(', ');
-    hint = `Did you mean ${did}? ${accepts}`;
+    hint = `Did you mean ${didYouMean(unknown)}? ${accepts}`;
   } else if (siblings.length > 0) {
     const spelled = siblings
       .map((s) => `"${s.key}" (${s.tools.slice(0, 3).join(', ')})`)
