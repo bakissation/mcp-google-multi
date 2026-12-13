@@ -83,6 +83,7 @@ function decodeBody(
 
 function getAttachments(payload: any): GmailAttachment[] {
   const attachments: GmailAttachment[] = [];
+  if (!payload || typeof payload !== 'object') return attachments;
   if (payload.filename && payload.body?.attachmentId) {
     const disposition = getHeader(payload.headers, 'Content-Disposition');
     const inline = disposition.toLowerCase().startsWith('inline')
@@ -96,7 +97,7 @@ function getAttachments(payload: any): GmailAttachment[] {
       ...(inline ? { inline: true } : {}),
     });
   }
-  if (payload.parts) {
+  if (Array.isArray(payload.parts)) {
     for (const part of payload.parts) {
       attachments.push(...getAttachments(part));
     }

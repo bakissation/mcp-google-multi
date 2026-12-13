@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { addFormSchema, validateAddForm, scopeGrantDiff, allOptionalBundles, argsToAddForm, urlElicitationParams } from '../src/tools/account-wizard.js';
+import { addFormSchema, validateAddForm, scopeGrantDiff, allOptionalBundles, argsToAddForm, urlElicitationParams, s4Text } from '../src/tools/account-wizard.js';
+import { BUNDLE_CATALOG } from '../src/scope-catalog.js';
 import { specTypeSchemas } from '@modelcontextprotocol/server';
 
 describe('addFormSchema', () => {
@@ -207,5 +208,99 @@ describe('elicitation param shapes (validated against the SDK schemas)', () => {
       requestedSchema: addFormSchema(),
     });
     expect(r.success, r.success ? '' : JSON.stringify(r.error.issues)).toBe(true);
+  });
+});
+
+const ADMIN_GRANTED = ['directory', 'cloudsearch', 'vault', 'groupssettings', 'groupsmigration', 'licensing', 'reseller', 'appsmarket'];
+
+describe('admin-granted bundles', () => {
+  const existing: string[] = [];
+
+  it('are flagged in the catalog and nothing else is', () => {
+    const flagged = Object.keys(BUNDLE_CATALOG).filter((k) => BUNDLE_CATALOG[k].adminGrantedOnly === true);
+    expect(flagged.sort()).toEqual([...ADMIN_GRANTED].sort());
+  });
+
+  it('allBundles leaves them out for a personal, an external and a home address, and keeps the rest', () => {
+    const saved = process.env.GOOGLE_HOME_DOMAINS;
+    process.env.GOOGLE_HOME_DOMAINS = 'workspace.example';
+    try {
+      for (const email of ['me@gmail.com', 'x@elsewhere.example', 'user@workspace.example']) {
+        const r = validateAddForm({ alias: 'a', email, allBundles: true }, existing);
+        expect(r.ok).toBe(true);
+        if (!r.ok) continue;
+        for (const b of ADMIN_GRANTED) expect(r.bundles).not.toContain(b);
+        for (const b of ['slides', 'forms', 'chat', 'drivelabels', 'script', 'analytics', 'gmail_settings', 'postmaster']) {
+          expect(r.bundles).toContain(b);
+        }
+        expect(r.hint).toBeUndefined();
+      }
+      for (const b of ADMIN_GRANTED) expect(allOptionalBundles()).not.toContain(b);
+      expect(allOptionalBundles('user@workspace.example')).toContain('keep');
+    } finally {
+      if (saved === undefined) delete process.env.GOOGLE_HOME_DOMAINS;
+      else process.env.GOOGLE_HOME_DOMAINS = saved;
+    }
+  });
+
+  it('naming one explicitly still works and carries the admin hint', () => {
+    const r = validateAddForm({ alias: 'a', email: 'user@workspace.example', otherBundles: 'forms,vault,licensing' }, existing);
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.bundles).toEqual(expect.arrayContaining(['forms', 'vault', 'licensing']));
+      expect(r.hint).toContain('vault, licensing');
+      expect(r.hint).toContain('Workspace admin');
+      expect(r.hint).toContain('link again without');
+      expect(r.hint).not.toContain('forms');
+    }
+    const plain = validateAddForm({ alias: 'a', email: 'user@workspace.example', otherBundles: 'forms' }, existing);
+    expect(plain.ok && plain.hint).toBeUndefined();
+  });
+
+  it('allBundles plus a named admin-granted bundle keeps that bundle and carries the hint', () => {
+    const r = validateAddForm({ alias: 'a', email: 'user@workspace.example', allBundles: true, otherBundles: 'vault' }, existing);
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.bundles).toContain('vault');
+      expect(r.bundles).not.toContain('directory');
+      expect(r.bundles).toContain('slides');
+      expect(r.hint).toContain('link again without: vault');
+    }
+  });
+
+  it('the url elicitation message carries a given hint', () => {
+    expect(urlElicitationParams('w', 'https://x', 'id', 'HINT').message).toContain('HINT');
+    expect(urlElicitationParams('w', 'https://x', 'id').message).not.toContain('HINT');
+  });
+
+  it('an unknown-bundle hint still lists the admin-granted bundles as nameable', () => {
+    const r = validateAddForm({ alias: 'a', email: 'user@workspace.example', otherBundles: 'nope' }, existing);
+    expect(!r.ok && r.hint).toContain('vault');
+  });
+});
+
+describe('s4Text not-granted message', () => {
+  it('names the missing scopes with their bundles', () => {
+    const t = s4Text('work', [
+      'https://www.googleapis.com/auth/ediscovery',
+      'https://www.googleapis.com/auth/directory.readonly',
+    ], []);
+    expect(t).toContain('2 requested scope(s)');
+    expect(t).toContain('https://www.googleapis.com/auth/ediscovery (vault)');
+    expect(t).toContain('https://www.googleapis.com/auth/directory.readonly (directory)');
+  });
+
+  it('caps a long list at eight and counts the rest', () => {
+    const missing = Array.from({ length: 20 }, (_, i) => `https://example.test/scope${i}`);
+    const t = s4Text('work', missing, []);
+    expect(t).toContain('scope7');
+    expect(t).not.toContain('scope8');
+    expect(t).toContain('and 12 more');
+  });
+
+  it('appends the admin hint only when a missing scope belongs to an admin-granted bundle', () => {
+    expect(s4Text('w', ['https://www.googleapis.com/auth/ediscovery'], [], 'HINT-TEXT')).toContain('HINT-TEXT');
+    expect(s4Text('w', ['https://www.googleapis.com/auth/forms.body'], [], 'HINT-TEXT')).not.toContain('HINT-TEXT');
+    expect(s4Text('w', [], [], 'HINT-TEXT')).not.toContain('HINT-TEXT');
   });
 });

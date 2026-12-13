@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { zipSync, strToU8 } from 'fflate';
+import { scannedPdfHint } from '../src/tools/drive.js';
 import { toolHarness, parseResult, type GoogleRequest } from './_tool-harness.js';
 
 // drive_read: text out of PDF and Office files, extracted locally from the
@@ -172,6 +173,17 @@ describe('drive_read: PDF', () => {
     // The harness is a non-owner context: no host-file tools, so no dead-end tool name.
     expect(out.hint).toContain('webViewLink');
     expect(out.hint).not.toContain('drive_download');
+    expect(out.hint).toContain('drive_copy');
+    expect(out.hint).toContain('convertTo');
+    expect(out.hint).toContain('ocrLanguage');
+    expect(out.hint).toContain('new file');
+  });
+
+  it('the scan hint keeps the plain binary hint in front and names drive_download only with host files', () => {
+    expect(scannedPdfHint(true)).toContain('drive_download');
+    expect(scannedPdfHint(true)).toContain('drive_copy');
+    expect(scannedPdfHint(false)).not.toContain('drive_download');
+    expect(scannedPdfHint(false)).toContain('drive_copy');
   });
 
   it('bytes that are not a PDF are a binary error, not a crash', async () => {
@@ -200,5 +212,6 @@ describe('drive_read: limits and the rest', () => {
     const { res, out } = await read({ mimeType: 'image/png', bytes: strToU8('png') });
     expect(res.isError).toBe(true);
     expect(out.error).toBe('binary');
+    expect(out.hint).not.toContain('drive_copy');
   });
 });

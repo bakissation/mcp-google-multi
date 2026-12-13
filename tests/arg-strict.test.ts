@@ -270,6 +270,113 @@ describe('unknownArgEnvelope', () => {
   });
 });
 
+describe('the "Did you mean" line pairs each sent key with its suggestion', () => {
+  const hint = (tool: string, args: Record<string, unknown>, declared: string[]) => {
+    const s = screenArguments(tool, args, declared);
+    return unknownArgEnvelope(tool, s.unknown, declared, 'w').hint;
+  };
+  const MAP = ['account', 'emailAddress', 'emailMessage'];
+
+  it('gives each key its own pair when the suggestions differ', () => {
+    const e = unknownArgEnvelope(
+      'drive_share',
+      [
+        { sent: 'email', suggestions: ['emailAddress'] },
+        { sent: 'message', suggestions: ['emailMessage'] },
+      ],
+      MAP,
+      'w',
+    );
+    expect(e.hint).toBe('Did you mean "email" -> "emailAddress", "message" -> "emailMessage"? This tool accepts: account, emailAddress, emailMessage.');
+  });
+
+  it('prints a suggestion shared by several keys once', () => {
+    const e = unknownArgEnvelope(
+      'drive_share',
+      [
+        { sent: 'email', suggestions: ['emailAddress'] },
+        { sent: 'mail', suggestions: ['emailAddress'] },
+        { sent: 'message', suggestions: ['emailMessage'] },
+      ],
+      MAP,
+      'w',
+    );
+    expect(e.hint).toContain('"email" and "mail" -> "emailAddress", "message" -> "emailMessage"?');
+    expect(e.hint.split('Did you mean')[1].split('This tool accepts')[0].match(/"emailAddress"/g)).toHaveLength(1);
+  });
+
+  it('names each accepted key once on the real drive_share schema', () => {
+    const declared = ['account', 'fileId', 'type', 'role', 'emailAddress', 'domain', 'sendNotification', 'emailMessage', 'transferOwnership', 'expirationTime'];
+    const s = screenArguments('drive_share', { fileId: 'f', email: 'x', message: 'y' }, declared);
+    expect(s.unknown.map((u) => u.sent)).toEqual(['email', 'message']);
+    const e = unknownArgEnvelope('drive_share', s.unknown, declared, 'w');
+    expect(e.hint).toMatch(/^Did you mean "email" -> "emailAddress", "message" -> "emailMessage"\? /);
+    const line = e.hint.split('This tool accepts')[0];
+    expect(line.match(/"emailMessage"/g)).toHaveLength(1);
+    expect(line.match(/"emailAddress"/g)).toHaveLength(1);
+  });
+
+  it('folds a key whose candidates are all claimed into the claimant\'s pair', () => {
+    const e = unknownArgEnvelope(
+      'drive_share',
+      [
+        { sent: 'a', suggestions: ['emailMessage'] },
+        { sent: 'b', suggestions: ['emailAddress', 'emailMessage'] },
+        { sent: 'c', suggestions: ['emailMessage', 'emailAddress'] },
+      ],
+      MAP,
+      'w',
+    );
+    const line = e.hint.split('This tool accepts')[0];
+    expect(line).toBe('Did you mean "a" and "c" -> "emailMessage", "b" -> "emailAddress"? ');
+  });
+
+  it('keeps the single-key wording unchanged, also next to a key with no suggestion', () => {
+    const e = unknownArgEnvelope(
+      'drive_create_folder',
+      [
+        { sent: 'parentId', suggestions: ['parentFolderId'] },
+        { sent: 'zzz', suggestions: [] },
+      ],
+      DRIVE_CREATE_FOLDER,
+      'w',
+    );
+    expect(e.hint).toContain('Did you mean "parentFolderId"? This tool accepts');
+  });
+
+  it('bounds a pair by the echoed key length', () => {
+    const e = unknownArgEnvelope(
+      'drive_share',
+      [
+        { sent: 'x'.repeat(10_000), suggestions: ['emailAddress'] },
+        { sent: 'message', suggestions: ['emailMessage'] },
+      ],
+      MAP,
+      'w',
+    );
+    expect(e.hint.length).toBeLessThan(400);
+  });
+
+  it('points format at the accepted keys on the Gmail read tools and still rejects the call', () => {
+    const read = ['account', 'messageId', 'full', 'rawHtml', 'headers'];
+    const batch = ['account', 'ids', 'full', 'rawHtml', 'headers'];
+    const thread = ['account', 'threadId', 'full', 'rawHtml', 'mode'];
+    expect(screenArguments('gmail_read', { messageId: 'm', format: 'full' }, read).unknown).toEqual([{ sent: 'format', suggestions: ['full', 'headers'] }]);
+    expect(hint('gmail_read', { messageId: 'm', format: 'full' }, read)).toContain('Did you mean "full" or "headers"?');
+    expect(hint('gmail_read_batch', { ids: ['m'], format: 'metadata' }, batch)).toContain('Did you mean "full" or "headers"?');
+    expect(hint('gmail_read_thread', { threadId: 't', format: 'full' }, thread)).toContain('Did you mean "full" or "mode"?');
+  });
+
+  it('leaves a read without format and a tool without a matching key alone', () => {
+    const read = ['account', 'messageId', 'full', 'rawHtml', 'headers'];
+    expect(screenArguments('gmail_read', { messageId: 'm', full: true }, read).unknown).toEqual([]);
+    const draft = ['account', 'draftId'];
+    const s = screenArguments('gmail_get_draft', { draftId: 'd', format: 'full' }, draft);
+    expect(s.unknown).toEqual([{ sent: 'format', suggestions: [] }]);
+    expect(unknownArgEnvelope('gmail_get_draft', s.unknown, draft, 'w').hint).toBe('This tool accepts: account, draftId.');
+  });
+});
+
 describe('file-handling argument aliases', () => {
   const UPDATE = ['account', 'fileId', 'newName', 'newParentFolderId'];
   const COPY = ['account', 'fileId', 'newName', 'parentFolderId', 'convertTo', 'ocrLanguage'];

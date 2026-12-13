@@ -73,3 +73,30 @@ describe('gmail_read_batch headers metadata mode', () => {
     expect(out[0]).not.toHaveProperty('body');
   });
 });
+
+describe('gmail read tools on a message without a payload', () => {
+  const bare = (id: string) => ({ id, threadId: `t-${id}`, labelIds: ['DRAFT'] });
+
+  it('gmail_read returns a normal result with no attachments', async () => {
+    const h = toolHarness({ respond: (req) => bare(idFromUrl(req.url)) });
+    const res = await h.call('gmail_read', { account: 'test', messageId: 'm1' });
+    expect(res.isError).toBeFalsy();
+    expect(parseResult(res)).toMatchObject({ id: 'm1', body: '', attachments: [] });
+  });
+
+  it('gmail_read_batch reads the message instead of reporting an error entry', async () => {
+    const h = toolHarness({ respond: (req) => bare(idFromUrl(req.url)) });
+    const res = await h.call('gmail_read_batch', { account: 'test', ids: ['m1'] });
+    const out = parseResult(res);
+    expect(out[0]).toMatchObject({ id: 'm1', attachments: [] });
+    expect(out[0]).not.toHaveProperty('error');
+    expect(out[1]).toMatchObject({ counts: { ok: 1, failed: 0 } });
+  });
+
+  it('gmail_read_thread returns the message with no attachments', async () => {
+    const h = toolHarness({ respond: () => ({ id: 't1', messages: [bare('m1')] }) });
+    const res = await h.call('gmail_read_thread', { account: 'test', threadId: 't1' });
+    expect(res.isError).toBeFalsy();
+    expect(parseResult(res)[0]).toMatchObject({ id: 'm1', attachments: [] });
+  });
+});

@@ -197,6 +197,37 @@ describe('parseMessage attachments', () => {
   });
 });
 
+describe('parseMessage without a usable payload', () => {
+  it('returns an empty body and no attachments when payload is missing', () => {
+    const out = parseMessage({ id: 'm1', threadId: 't1' });
+    expect(out.id).toBe('m1');
+    expect(out.body).toBe('');
+    expect(out.attachments).toEqual([]);
+  });
+
+  it.each([null, 'text', 42])('treats a non-object payload (%s) as having no attachments', (payload) => {
+    expect(parseMessage(msg(payload)).attachments).toEqual([]);
+  });
+
+  it('lists nothing for a payload with no parts', () => {
+    const payload = { mimeType: 'text/plain', body: { data: b64('hi') } };
+    const out = parseMessage(msg(payload));
+    expect(out.body).toBe('hi');
+    expect(out.attachments).toEqual([]);
+  });
+
+  it('ignores a parts value that is not an array and empty entries inside parts', () => {
+    expect(parseMessage(msg({ mimeType: 'multipart/mixed', parts: 'nope' })).attachments).toEqual([]);
+    const payload = {
+      mimeType: 'multipart/mixed',
+      parts: [null, { filename: 'f.bin', body: { attachmentId: 'a1' } }],
+    };
+    expect(parseMessage(msg(payload)).attachments).toEqual([
+      { filename: 'f.bin', attachmentId: 'a1', mimeType: 'application/octet-stream' },
+    ]);
+  });
+});
+
 describe('compactMessageRow (search response shaping)', () => {
   const base = {
     id: 'm1', threadId: 't1', subject: 'Hello', from: 'a@b.c', to: 'x@y.z',
